@@ -1,0 +1,98 @@
+# OpenSpec definition for Gemini AI integration
+# Spec: https://openspec.dev/
+
+component:
+  name: GeminiAIClient
+  type: library
+  tech: [Go, google.golang.org/genai]
+  version: 0.5.0
+  description: Wrapper for Google Generative AI API used for track classification
+
+responsibilities:
+  - Analyze tracks and classify them into destination playlists
+  - Generate prompts and parse AI responses
+  - Handle Gemini API errors and rate limits
+
+config:
+  - name: GEMINI_API_KEY
+    type: environment
+    required: true
+    description: API key for Google Generative AI
+
+interfaces:
+  - name: AnalyzeTrack
+    type: function
+    description: Classify a track into one of the destination playlists
+    parameters:
+      - name: ctx
+        type: context.Context
+      - name: trackInfo
+        type: TrackInfo
+      - name: destinations
+        type: list of AIPlaylist
+    returns:
+      - name: index
+        type: integer
+        description: Index of selected playlist (0-based), -1 on failure
+      - name: error
+        type: error
+
+  - name: GenerateContent
+    type: function
+    description: Send a prompt to Gemini and receive generated text
+    parameters:
+      - name: ctx
+        type: context.Context
+      - name: prompt
+        type: string
+    returns:
+      - name: response
+        type: string
+      - name: error
+        type: error
+
+data_structures:
+  - name: TrackInfo
+    type: struct
+    fields:
+      - name: Name
+        type: string
+        description: Track title
+      - name: Artists
+        type: array of strings
+        description: Artist names
+      - name: Genres
+        type: array of strings
+        description: Musical genres from Spotify
+
+  - name: AIPlaylist
+    type: struct
+    fields:
+      - name: ID
+        type: string
+        description: Spotify playlist ID
+      - name: Name
+        type: string
+        description: Playlist display name
+      - name: Description
+        type: string
+        description: User-provided description for AI classification
+
+external_dependencies:
+  - name: Google Generative AI API
+    url: https://ai.google.dev/
+    model: gemini-1.5-flash
+    rate_limit: 60 requests/minute (free tier)
+    auth: API Key
+
+lifecycle:
+  status: active
+  stage: production
+
+decisions:
+  - id: ADR-002
+    ref: project.openspec.yaml#/decisions/1
+  - id: ADR-003
+    ref: project.openspec.yaml#/decisions/2
+  - id: ADR-004
+    ref: project.openspec.yaml#/decisions/3

@@ -1,0 +1,212 @@
+# OpenSpec definition for playlist-manager-cli
+# Schema: https://openspec.dev/
+
+application:
+  name: playlist-manager-cli
+  version: 0.5.0
+  description: Terminal application to manage Spotify playlists with AI-powered sorting
+  license: MIT
+  repository: https://github.com/matteolomba/playlist-manager-cli
+
+people:
+  maintainers:
+    - name: Matteo Lombardi
+      roles: [owner, lead-developer]
+
+services:
+  - name: AuthServer
+    type: service
+    tech: [Go, Gin, OAuth2]
+    responsibilities:
+      - OAuth2 callback handler
+      - CSRF validation
+      - Token exchange
+      - Session storage
+    lifecycle:
+      status: active
+      stage: production
+    notes: Local-only server on 127.0.0.1:8000, lifecycle managed by application
+
+components:
+  - name: GeminiAIClient
+    type: library
+    tech: [Go, google.golang.org/genai]
+    responsibilities:
+      - Track classification
+      - Playlist recommendation
+    config:
+      - GEMINI_API_KEY
+    lifecycle:
+      status: active
+      stage: production
+
+  - name: CLI
+    type: cli
+    tech: Go, termui
+    entrypoints:
+      - main.go
+      - cmd/*.go
+    commands:
+      - backup [playlist_id?]
+      - restore <backup_file>
+      - ai list
+      - ai add <id> <description>
+      - ai remove <id>
+      - ai sort <source_id>
+      - linked list
+    lifecycle:
+      status: active
+      stage: production
+
+  - name: Configuration
+    type: data-store
+    tech: [YAML, JSON, dotenv]
+    paths:
+      - data/auth/auth.yaml
+      - data/auth/token.json
+      - data/ai_config.json
+      - .env
+    lifecycle:
+      status: active
+      stage: production
+
+  - name: BackupStorage
+    type: data-store
+    tech: [Filesystem, JSON]
+    paths:
+      - data/backup/<user_id>/<date>/<playlist_id>.json
+    lifecycle:
+      status: active
+      stage: production
+
+interfaces:
+  - name: SpotifyWebAPI
+    type: external
+    description: Spotify Web API for playlist and track management
+    provider: Spotify
+    tech: [REST/JSON, OAuth2]
+    endpoints:
+      - GET /v1/me
+      - GET /v1/playlists
+      - GET /v1/playlists/{id}/tracks
+      - POST /v1/playlists/{id}/tracks
+      - DELETE /v1/playlists/{id}/tracks
+    lifecycle:
+      status: active
+      stage: production
+
+  - name: GoogleGenerativeAI
+    type: external
+    description: Gemini AI model for content generation and classification
+    provider: Google
+    tech: [REST/JSON, API Key]
+    model: gemini-1.5-flash
+    rate_limit: 60 req/min (free tier)
+    lifecycle:
+      status: active
+      stage: production
+
+decisions:
+  - id: ADR-001
+    title: Use Local HTTP Server for OAuth2 Callback
+    status: accepted
+    date: 2024-01-15
+    decision: Use local HTTP server on 127.0.0.1:8000 instead of manual code entry
+    consequences:
+      pros:
+        - No manual code entry required
+        - Automatic token retrieval
+      cons:
+        - Requires available port 8000
+        - Server lifecycle management
+    alternatives:
+      - Manual code entry (rejected: poor UX)
+
+  - id: ADR-002
+    title: Choose Google Gemini for AI Sorting
+    status: accepted
+    date: 2024-01-20
+    decision: Use Gemini 1.5 Flash via official Go SDK
+    consequences:
+      pros:
+        - Free tier available
+        - Official Go SDK
+        - Fast inference
+      cons:
+        - Vendor lock-in
+    alternatives:
+      - OpenAI GPT (rejected: no free tier)
+      - Anthropic Claude (rejected: no official Go SDK)
+
+  - id: ADR-003
+    title: Process Tracks Sequentially
+    status: accepted
+    date: 2024-01-22
+    decision: Process tracks one at a time (no parallel)
+    consequences:
+      pros:
+        - No rate limit issues
+        - Simpler error handling
+      cons:
+        - Slower for large playlists
+    alternatives:
+      - Parallel processing (rejected: adds complexity)
+
+  - id: ADR-004
+    title: User-Provided Descriptions for AI Playlists
+    status: accepted
+    date: 2024-01-25
+    decision: Use user descriptions to guide AI classification
+    consequences:
+      pros:
+        - Highly flexible
+        - No hardcoded rules
+      cons:
+        - Quality depends on user input
+    alternatives:
+      - Hardcoded genre mappings (rejected: inflexible)
+
+deploy:
+  development:
+    steps:
+      - git clone <repo>
+      - cp .env.example .env
+      - Edit .env with credentials
+      - go mod download
+      - go build -o playlist-manager .
+      - ./playlist-manager
+  production:
+    binary: playlist-manager
+    artifacts:
+      - Source code
+      - .env.example
+      - README.md
+      - LICENSE
+
+dependencies:
+  go:
+    - github.com/zmb3/spotify/v2
+    - github.com/gin-gonic/gin
+    - github.com/utrack/gin-csrf
+    - github.com/gin-contrib/sessions
+    - google.golang.org/genai
+    - gopkg.in/yaml.v3
+    - github.com/joho/godotenv
+  external:
+    - Spotify Web API
+    - Google Generative AI API
+
+quality:
+  testing:
+    strategy: manual
+    coverage: unknown
+  security:
+    - CSRF protection on auth endpoint
+    - Secure cookie storage
+    - API keys in .env (gitignored)
+    - Token storage with 0600 permissions
+    - Local-only auth server binding
+  performance:
+    - AI sort: ~1-2s per track
+    - Backup: ~100-200ms per playlist
+    - Startup: ~2-5s

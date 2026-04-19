@@ -1,0 +1,134 @@
+# OpenSpec definition for CLI interface
+# Spec: https://openspec.dev/
+
+component:
+  name: CLI
+  type: cli
+  tech: [Go, termui/textual]
+  version: 0.5.0
+  description: Command-line interface and interactive TUI for playlist management
+
+entrypoints:
+  - file: main.go
+    function: main()
+  - package: cmd
+    handlers:
+      - HandleCLI (cmd/cli.go)
+      - HandleBackup (cmd/backup.go)
+      - HandleRestore (cmd/restore.go)
+      - HandleAI (cmd/ai.go)
+      - HandleLinked (cmd/linked.go)
+      - HandleGeneral (cmd/general.go)
+
+commands:
+  - name: (none)
+    usage: ./playlist-manager
+    description: Launch interactive TUI
+    example: ./playlist-manager
+
+  - name: backup
+    usage: backup [playlist_id]
+    description: Backup playlist(s) to JSON files
+    examples:
+      - ./playlist-manager backup                # Backup all personal playlists
+      - ./playlist-manager backup 123abc         # Backup specific playlist
+    output:
+      - JSON file in data/backup/<user_id>/<date>/<playlist_id>.json
+      - Log entry in log.json
+
+  - name: restore
+    usage: restore <backup_file>
+    description: Restore playlist from backup file
+    examples:
+      - ./playlist-manager restore data/backup/u123/2024-01-15/123abc.json
+      - ./playlist-manager restore 123abc.json    # Auto-search in backup dirs
+    interactive:
+      - Prompts for destination playlist if ambiguous
+      - Confirmation before proceeding
+
+  - name: ai
+    usage: ai <subcommand> [args]
+    description: AI-powered playlist management
+    subcommands:
+      - name: list
+        usage: ai list
+        description: List configured AI destination playlists
+        example: ./playlist-manager ai list
+      - name: playlists
+        usage: ai playlists
+        description: List available Spotify playlists
+        example: ./playlist-manager ai playlists
+      - name: add
+        usage: ai add <playlist_id> "<description>"
+        description: Add playlist to AI configuration
+        example: ./playlist-manager ai add 123abc "Energetic rock songs"
+      - name: remove
+        usage: ai remove <playlist_id>
+        description: Remove playlist from AI configuration
+        example: ./playlist-manager ai remove 123abc
+      - name: update
+        usage: ai update <playlist_id> "<new_description>"
+        description: Update playlist description in AI config
+        example: ./playlist-manager ai update 123abc "Chill vibes"
+      - name: sort
+        usage: ai sort <source_playlist_id>
+        description: Sort source playlist using AI into destination playlists
+        example: ./playlist-manager ai sort 456def
+
+  - name: linked
+    usage: linked <subcommand>
+    description: Manage linked playlists (sync source -> destination)
+    subcommands:
+      - name: list
+        usage: linked list
+        description: List all linked playlists
+        example: ./playlist-manager linked list
+
+  - name: list
+    usage: list
+    description: List all Spotify playlists
+    example: ./playlist-manager list
+
+  - name: tracks
+    usage: tracks <playlist_id>
+    description: Show all tracks in a playlist
+    example: ./playlist-manager tracks 123abc
+
+  - name: help
+    usage: help | -h | --help
+    description: Show help message
+    example: ./playlist-manager help
+
+tui:
+  package: pkg/terminal
+  features:
+    - Interactive menu navigation
+    - AI configuration menu (add/remove/edit)
+    - Progress indicators
+    - Confirmation dialogs
+  screens:
+    - name: MainMenu
+      options:
+        - 1. List all playlists
+        - 2. Show playlist tracks
+        - 3. Backup playlists
+        - 4. Restore playlist
+        - 5. Manage Linked Playlists
+        - 6. Configure AI
+        - 7. Exit
+    - name: AIConfigMenu
+      options:
+        - View configured playlists
+        - Add playlist to AI
+        - Remove playlist from AI
+        - Edit playlist description
+        - Perform AI sort
+
+lifecycle:
+  status: active
+  stage: production
+
+related:
+  - package: cmd/
+  - package: pkg/terminal/
+  - config: data/ai_config.json

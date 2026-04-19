@@ -1,27 +1,64 @@
-# playlist-manager-cli
+# Playlist Manager CLI
 
-Applicazione da terminale per gestire delle playlist su [Spotify](https://spotify.com)
+Terminal application to manage Spotify playlists with AI-powered sorting.
 
-⌨️ Codice scritto in inglese, prima o poi metterò la documentazione e le stringhe del programma anche in inglese
-<br> 🇬🇧 The code is already written in English, someday I will put the documentation and program strings in English as well
+## Documentation
 
-⚠️ Quello che c'è dovrebbe funzionare ma non è garantito, ho effettuato un test ridotto
+- **User Guide**: [docs/user/README.md](docs/user/README.md)
+- **CLI Usage**: [docs/user/CLI_USAGE.md](docs/user/CLI_USAGE.md)
+- **Changelog**: [docs/user/CHANGELOG.md](docs/user/CHANGELOG.md)
+- **Developer**: [docs/dev/ARCHITECTURE.md](docs/dev/ARCHITECTURE.md)
 
-🐛 Se trovi un problema o vorresti una nuova funzionalità apri un [issue](https://github.com/matteolomba/playlist-manager-cli/issues) o una [pull request](https://github.com/matteolomba/playlist-manager-cli/pulls)
+## OpenSpec Specifications
 
-## Cosa ci puoi fare
+Technical specifications in [specs/](specs/) directory:
 
-- Il backup e ripristino di playlist da Spotify come file JSON
+- `project.openspec.yaml` - Overall project specification
+- `gemini-client.openspec.yaml` - Gemini AI client component
+- `oauth2-flow.openspec.yaml` - OAuth2 authentication flow
+- `cli-interface.openspec.yaml` - CLI and TUI interface
+- `backup-restore.openspec.yaml` - Backup and restore subsystem
 
-- Gestire delle playlist collegate, cos'è una playlist collegata?
-<br> Una playlist collegata è una playlist che contiene tutte le canzoni di almeno 2 playlist, con la conseguente aggiunta/rimozione (dalla playlist di destinazione) delle canzoni che sono state aggiunte/rimosse dalle playlist originali. Per effettuare l'aggiornamento bisogna usare la scelta dedicata nel menu
+## Quick Start
 
-## Primo avvio e configurazione
+```bash
+# Clone and setup
+git clone <repository>
+cp .env.example .env
+# Edit .env with your credentials
 
-Per utilizzare l'applicazione è necessario creare un'applicazione su Spotify e ottenere le credenziali per l'accesso all'API, ottienile [qui](https://developer.spotify.com/dashboard)
+# Build
+go build -o playlist-manager .
 
-Una volta ottenute, vanno inserite nel file `.env` nella root del progetto/eseguibile. L'esempio e le informazioni sono nel file `.env.example`, basta rinominarlo in `.env` e inserire i dati
+# Run (interactive menu)
+./playlist-manager
 
-## Crediti
+# Or use CLI commands
+./playlist-manager backup
+./playlist-manager ai sort <playlist_id>
+```
 
-- [zmb3's spotify wrapper](https://github.com/zmb3/spotify/) - Go wrapper used to interact with [Spotify's Web API](https://developer.spotify.com/documentation/web-api)
+## Project Structure
+
+```
+.
+├── cmd/              # CLI command handlers
+├── internal/         # Internal packages (spotify, gemini, config)
+├── pkg/              # Reusable packages
+├── data/             # Runtime data (auth, backups, logs)
+├── docs/             # Documentation (user & developer)
+├── specs/            # OpenSpec technical specifications
+├── scripts/          # Utility scripts
+├── examples/         # Example configuration files
+├── .vscode/          # VS Code settings
+├── main.go           # Application entrypoint
+├── go.mod
+├── go.sum
+├── LICENSE
+├── .env.example
+└── README.md         # This file
+```
+
+## License
+
+MIT - See [LICENSE](LICENSE) file.

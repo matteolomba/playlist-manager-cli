@@ -1,0 +1,77 @@
+# OpenSpec definition for Spotify OAuth2 authentication
+# Spec: https://openspec.dev/
+
+component:
+  name: SpotifyAuth
+  type: service
+  tech: [Go, Gin, OAuth2, gin-csrf]
+  description: OAuth2 authentication flow with Spotify using local callback server
+  version: 0.5.0
+
+flow:
+  type: OAuth2 Authorization Code
+  provider: Spotify
+  redirect_uri: http://127.0.0.1:8000/api/auth
+  scopes:
+    - user-read-private
+    - playlist-read-private
+    - playlist-read-collaborative
+    - playlist-modify-private
+    - playlist-modify-public
+
+steps:
+  step1:
+    description: User initiates authentication (runs program without valid token)
+    action: spotify.Auth() called
+    outcome: OAuth2 URL generated
+
+  step2:
+    description: User visits OAuth2 URL and authorizes application
+    action: User logs into Spotify, grants permissions
+    outcome: Spotify redirects to http://127.0.0.1:8000/api/auth?code=...&state=...
+
+  step3:
+    description: Local server receives callback
+    action: Gin route GET /api/auth
+    validation:
+      - Validate CSRF state matches
+      - Extract authorization code from query
+    error_on_mismatch: 400 Bad Request (CSRF token mismatch)
+
+  step4:
+    description: Exchange code for access token
+    action: authenticator.Exchange(backgroundCtx, code)
+    outcome: OAuth2 token received
+    storage: data/auth/token.json (encrypted by Spotify)
+
+  step5:
+    description: Create authenticated Spotify client
+    action: api.NewClient(authenticator.Client(...))
+    outcome: Client ready for API calls
+    cleanup:
+      - Shutdown local HTTP server
+      - Send token through authChannel
+      - Set authDone flag
+
+security:
+  - CSRF protection via state token (gin-csrf middleware)
+  - Secure session cookies (HttpOnly)
+  - Localhost-only binding (127.0.0.1:8000)
+  - Token refreshed automatically when expired
+
+error_handling:
+  - ErrServerClosed: Normal shutdown after successful auth
+  - Token refresh failure: User must re-authenticate
+  - Network errors: Retried once, then abort
+
+lifecycle:
+  status: active
+  stage: production
+  notes: Server is started on-demand, runs only during authentication flow
+
+related:
+  - component: spotify (internal/spotify/spotify.go)
+  - route: /api/auth (GET)
+  - config: serverAddress=":8000"
+  - file: data/auth/auth.yaml
+  - file: data/auth/token.json

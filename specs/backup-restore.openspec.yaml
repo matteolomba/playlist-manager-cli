@@ -1,0 +1,89 @@
+# OpenSpec definition for Backup/Restore subsystem
+# Spec: https://openspec.dev/
+
+component:
+  name: BackupRestore
+  type: subsystem
+  tech: [Go, JSON, Filesystem]
+  version: 0.5.0
+  description: Backup and restore Spotify playlists as JSON files
+
+commands:
+  - name: backup
+    handler: HandleBackup
+    file: cmd/backup.go
+    usage: backup [playlist_id]
+    description: Backup one or all playlists to JSON
+
+  - name: restore
+    handler: HandleRestore
+    file: cmd/restore.go
+    usage: restore <backup_file>
+    description: Restore playlist from JSON backup file
+
+data_store:
+  path: data/backup/
+  structure: |
+    data/backup/
+      └── <user_id>/
+          └── <YYYY-MM-DD>/
+              └── <playlist_id>.json
+  format: JSON
+  schema:
+    id: string (Spotify playlist ID)
+    name: string (playlist name)
+    tracks: array of track URIs (spotify:track:...)
+
+backup_process:
+  steps:
+    - Fetch playlist from Spotify via GetPlaylistTracks()
+    - Extract track URIs
+    - Create directory hierarchy (user_id/date/)
+    - Write JSON file
+    - Log operation to log.json
+  metadata:
+    - backup_timestamp
+    - user_id
+    - playlist_name
+    - track_count
+
+restore_process:
+  steps:
+    - Read backup JSON file
+    - Validate structure
+    - List available destination playlists (if not specified)
+    - Prompt user to select destination (interactive mode)
+    - Add tracks from backup to destination via AddTracks()
+    - Log operation to log.json
+  interactive_prompts:
+    - "Playlist di destinazione disponibili: [list]"
+    - "Inserisci il numero della playlist di destinazione:"
+  confirmation: "Ripristino di '<name>' (<n> brani) in '<dest>'"
+
+lifecycle:
+  status: active
+  stage: production
+
+decisions:
+  - id: ADR-005
+    title: Use JSON files for backup format
+    status: accepted
+    date: 2024-01-28
+    decision: Store backups as JSON arrays of track URIs
+    consequences:
+      pros:
+        - Human-readable
+        - Easy to parse and edit
+        - Compatible with version control
+      cons:
+        - No metadata (backup date, etc)
+        - Redundant if playlist unchanged
+    alternatives:
+      - SQLite database (rejected: overkill)
+      - Custom binary format (rejected: not human-readable)
+
+related:
+  - file: cmd/backup.go
+  - file: cmd/restore.go
+  - package: pkg/terminal (backup/restore UI)
+  - log: log.json (operation logging)
