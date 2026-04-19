@@ -1,7 +1,7 @@
-// Contents: utility functions for the project
 package utils
 
 import (
+	"fmt"
 	"log/slog"
 	"math/rand"
 	"os"
@@ -11,76 +11,68 @@ import (
 	"strings"
 )
 
-// RandomString generates a random string of length n made of letters (lower and uppercase) and numbers
-func RandomString(n int) string {
-	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
+// RandomString generates a random alphanumeric string of the specified length.
+func RandomString(length int) string {
+	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = charset[rand.Intn(len(charset))]
+	result := make([]byte, length)
+	for i := range result {
+		result[i] = charset[rand.Intn(len(charset))]
 	}
-	return string(b)
+	return string(result)
 }
 
-// FirstUpper converts the first letter of a string to uppercase after converting the whole string to lowercase
-func FirstUpper(s string) string {
-	s = strings.ToLower(s)
-	if len(s) == 0 {
-		return s
+// Capitalize converts the first character to uppercase and the rest to lowercase.
+func Capitalize(input string) string {
+	if input == "" {
+		return input
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	input = strings.ToLower(input)
+	return strings.ToUpper(input[:1]) + input[1:]
 }
 
-// StrToInt16 converts a string to int16
-func StrToInt16(s string) (int16, error) {
-	v, err := strconv.ParseInt(s, 10, 16)
-	return int16(v), err
+// StringToInt16 parses a string into an int16 value.
+func StringToInt16(input string) (int16, error) {
+	value, err := strconv.ParseInt(input, 10, 16)
+	if err != nil {
+		return 0, fmt.Errorf("parsing int16: %w", err)
+	}
+	return int16(value), nil
 }
 
-// Lower converts a string to lowercase
-func Lower(s string) string {
-	return strings.ToLower(s)
-}
-
-// LevelStringToSlog converts a log level string to slog.Level(int)
-func LevelStringToSlog(level string) slog.Level {
-	switch Lower(level) {
+// ParseLogLevel converts a log level string to slog.Level.
+func ParseLogLevel(level string) slog.Level {
+	switch strings.ToLower(level) {
 	case "debug":
 		return slog.LevelDebug
 	case "info":
 		return slog.LevelInfo
 	case "warn", "warning":
 		return slog.LevelWarn
-	case "error":
-		return slog.LevelError
-	case "fatal":
+	case "error", "fatal":
 		return slog.LevelError
 	default:
 		return slog.LevelWarn
 	}
 }
 
-// ClearTerminal clears the terminal screen based on the O.S. (linux and windows implemented)
-var clear = make(map[string]func()) //create a map for storing clear funcs
+// ClearTerminal clears the terminal screen based on the operating system.
+func ClearTerminal() error {
+	var cmd *exec.Cmd
 
-func init() {
-	clear["linux"] = func() {
-		cmd := exec.Command("clear")
-		cmd.Stdout = os.Stdout
-		cmd.Run()
+	switch runtime.GOOS {
+	case "linux", "darwin":
+		cmd = exec.Command("clear")
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "cls")
+	default:
+		return fmt.Errorf("unsupported operating system: %s", runtime.GOOS)
 	}
-	clear["windows"] = func() {
-		cmd := exec.Command("cmd", "/c", "cls")
-		cmd.Stdout = os.Stdout
-		cmd.Run()
-	}
-}
 
-func ClearTerminal() {
-	value, ok := clear[runtime.GOOS] //runtime.GOOS returns linux, windows, etc.
-	if ok {                          //If the O.S. is supported
-		value()
-	} else { //unsupported platform
-		slog.Error("Sistema operativo non supportato. Non posso pulire il terminale.")
+	cmd.Stdout = os.Stdout
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("clearing terminal: %w", err)
 	}
+
+	return nil
 }

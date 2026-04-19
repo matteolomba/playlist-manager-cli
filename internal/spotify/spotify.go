@@ -1,7 +1,7 @@
 package spotify
 
 import (
-	ctx "context"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,466 +22,452 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	backupDirPath     = "data/backup"
+	authDirPath       = "data/auth"
+	playlistsDirPath  = "data/playlists"
+	authVarsFilePath  = "data/auth/auth.yaml"
+	authTokenFilePath = "data/auth/token.json"
+	serverAddress     = ":8000"
+	shutdownTimeout   = 10 * time.Second
+	tracksPerBatch    = 50
+	tracksPerAddBatch = 100
+)
+
 var (
 	authVars      *authVarsModel
 	authDone      bool
 	authenticator *apiauth.Authenticator
 	client        *api.Client
-	context       ctx.Context  = ctx.Background()
-	srv           *http.Server // Gin server used to receive the auth token
-	ch            = make(chan *api.Client)
+	backgroundCtx = context.Background()
+	server        *http.Server
+	authChannel   = make(chan *api.Client)
 )
 
-// Playlist struct used to store the playlist data in json files to backup and restore them
+// Playlist represents a playlist for backup/restore operations
 type Playlist struct {
 	ID       api.ID   `json:"id"`
 	Name     string   `json:"name"`
 	TrackIDs []api.ID `json:"tracks"`
 }
 
-// IsAuthenticated returns true if the user is authenticated or false otherwise
-func IsAuthenticated() bool {
-	return authDone
-}
-
-// Init initializes the Spotify API. It needs to be called before any other function in this package
-func Init() {
-	//Check and create the required dir
-	//Backup dir
-	if _, err := os.Stat("data/backup"); os.IsNotExist(err) {
-		os.MkdirAll("data/backup", 0644) // Create dir if not exists
-		log.Info("Cartella data/backup creata")
-	}
-	//Auth dir
-	if _, err := os.Stat("data/auth"); os.IsNotExist(err) {
-		os.MkdirAll("data/auth", 0644) // Create dir if not exists
-		log.Info("Cartella data/auth creata")
-	}
-	//Playlists dir
-	if _, err := os.Stat("data/playlists"); os.IsNotExist(err) {
-		os.MkdirAll("data/playlists", 0644) // Create dir if not exists
-		log.Info("Cartella data/playlists creata")
-	}
-
-	//Get or create auth vars
-	err := getAuthVars()
-	if err != nil {
-		log.Fatal("Inizializzazione Spotify: errore nel recupero delle variabili per l'autenticazione", "error", err)
-	}
-
-	//Gin router setup
-	gin.SetMode(gin.ReleaseMode)
-	r := gin.Default()
-	store := cookie.NewStore([]byte(authVars.AuthKey))
-	r.Use(sessions.Sessions("session", store))
-	r.Use(csrf.Middleware(csrf.Options{
-		Secret: authVars.State,
-		ErrorFunc: func(c *gin.Context) {
-			c.String(400, "CSRF token mismatch")
-			c.Abort()
-		},
-	}))
-
-	//Server setup
-	srv = &http.Server{
-		Addr:    ":80",
-		Handler: r,
-	}
-
-	// Auth endpoint
-	r.GET("/api/auth", authEndpoint)
-}
-
-// -> Auth vars functions
-// Struct for parsing the YAML file data/auth/auth.yaml, containing the auth vars
 type authVarsModel struct {
 	State   string `yaml:"csrfState"`
 	AuthKey string `yaml:"authKey"`
 }
 
-/*
-readAuthVars reads the auth vars (authKey for cookies and csrfState to avoid CSRF) from the data/auth/auth.yaml file
-Returns the auth vars and an error, if present
-*/
-func readAuthVars() (vars *authVarsModel, err error) {
-	vars = &authVarsModel{}
-	data, err := os.ReadFile("data/auth/auth.yaml")
-	if errors.Is(err, os.ErrNotExist) {
-		log.Warn("File data/auth/auth.yaml non esistente. Verranno generate nuove variabili per l'autenticazione.")
-		return
-	} else if err != nil {
-		return
-	}
-
-	err = yaml.Unmarshal(data, vars)
-	if err != nil {
-		return
-	}
-	log.Info("Variabili per l'autenticazione lette da data/auth/auth.yaml")
-	return vars, nil
+// IsAuthenticated returns whether the user is authenticated
+func IsAuthenticated() bool {
+	return authDone
 }
 
-/*
-createAuthVars creates the auth vars (authKey for cookies and csrfState to avoid CSRF) and saves them to the data/auth/auth.yaml file
-Returns the auth vars and an error, if present
-*/
-func createAuthVars() (vars *authVarsModel, err error) {
-	csrfState := utils.RandomString(16)
-	authKey := utils.RandomString(16)
-	vars = &authVarsModel{
-		State:   csrfState,
-		AuthKey: authKey,
-	}
-	data, err := yaml.Marshal(vars)
-	if err != nil {
-		return
+// Init initializes the Spotify API with required directories and server setup
+func Init() error {
+	if err := createRequiredDirectories(); err != nil {
+		return fmt.Errorf("failed to create directories: %w", err)
 	}
 
-	err = os.WriteFile("data/auth/auth.yaml", data, 0644)
-	if err != nil {
-		return
+	if err := loadOrCreateAuthVars(); err != nil {
+		return fmt.Errorf("failed to load authentication variables: %w", err)
 	}
-	log.Info("Variabili per l'autenticazione generate e salvate in data/auth/auth.yaml")
-	return vars, nil
+
+	setupAuthServer()
+	return nil
 }
 
-/*
-getAuthVars reads the auth vars from the auth.yaml file and creates them if they don't exist
-Returns an error, if present
-*/
-func getAuthVars() (err error) {
-	//Reading auth vars,
-	authVars, err = readAuthVars()
+func createRequiredDirectories() error {
+	dirs := []string{backupDirPath, authDirPath, playlistsDirPath}
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return fmt.Errorf("failed to create directory %s: %w", dir, err)
+		}
+		log.Info("directory_created", "path", dir)
+	}
+	return nil
+}
+
+func loadOrCreateAuthVars() error {
+	vars, err := readAuthVars()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	// If the file doesn't exist or is empty, create new auth vars
-	if authVars.AuthKey == "" || authVars.State == "" {
-		authVars, err = createAuthVars()
+
+	if vars == nil || vars.AuthKey == "" || vars.State == "" {
+		vars, err = createAuthVars()
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to create authentication variables: %w", err)
 		}
+	}
+
+	authVars = vars
+	return nil
+}
+
+func readAuthVars() (*authVarsModel, error) {
+	data, err := os.ReadFile(authVarsFilePath)
+	if errors.Is(err, os.ErrNotExist) {
+		log.Warn("auth_vars_file_not_found", "path", authVarsFilePath)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read auth vars file: %w", err)
+	}
+
+	vars := &authVarsModel{}
+	if err := yaml.Unmarshal(data, vars); err != nil {
+		return nil, fmt.Errorf("failed to parse auth vars: %w", err)
+	}
+
+	log.Info("auth_vars_loaded", "path", authVarsFilePath)
+	return vars, nil
+}
+
+func createAuthVars() (*authVarsModel, error) {
+	vars := &authVarsModel{
+		State:   utils.RandomString(16),
+		AuthKey: utils.RandomString(16),
+	}
+
+	data, err := yaml.Marshal(vars)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal auth vars: %w", err)
+	}
+
+	if err := os.WriteFile(authVarsFilePath, data, 0600); err != nil {
+		return nil, fmt.Errorf("failed to write auth vars file: %w", err)
+	}
+
+	log.Info("auth_vars_created", "path", authVarsFilePath)
+	return vars, nil
+}
+
+func setupAuthServer() {
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.Default()
+
+	store := cookie.NewStore([]byte(authVars.AuthKey))
+	router.Use(sessions.Sessions("session", store))
+	router.Use(csrf.Middleware(csrf.Options{
+		Secret: authVars.State,
+		ErrorFunc: func(c *gin.Context) {
+			c.String(http.StatusBadRequest, "CSRF token mismatch")
+			c.Abort()
+		},
+	}))
+
+	server = &http.Server{
+		Addr:    serverAddress,
+		Handler: router,
+	}
+
+	router.GET("/api/auth", handleAuthCallback)
+}
+
+func startAuthServer() {
+	err := server.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		log.Info("auth_server_closed")
+	} else if err != nil {
+		log.Fatal("auth_server_error", "error", err)
+	}
+}
+
+// Auth authenticates the user with Spotify OAuth2
+func Auth() error {
+	authenticator = apiauth.New(
+		apiauth.WithRedirectURL("http://127.0.0.1:8000/api/auth"),
+		apiauth.WithScopes(
+			apiauth.ScopeUserReadPrivate,
+			apiauth.ScopePlaylistReadPrivate,
+			apiauth.ScopePlaylistReadCollaborative,
+			apiauth.ScopePlaylistModifyPrivate,
+			apiauth.ScopePlaylistModifyPublic,
+		),
+	)
+
+	token, err := readAuthToken()
+	if err == nil && token != nil {
+		return authenticateWithExistingToken(token)
+	}
+
+	return authenticateWithOAuthFlow()
+}
+
+func authenticateWithExistingToken(token *oauth2.Token) error {
+	if !token.Valid() {
+		log.Info("token_expired_refreshing")
+		refreshedToken, err := authenticator.RefreshToken(backgroundCtx, token)
+		if err != nil {
+			return fmt.Errorf("failed to refresh token: %w", err)
+		}
+		token = refreshedToken
+	}
+
+	client = api.New(authenticator.Client(backgroundCtx, token))
+	authDone = true
+	log.Info("authentication_successful_with_existing_token")
+	return nil
+}
+
+func authenticateWithOAuthFlow() error {
+	authURL := authenticator.AuthURL(authVars.State)
+	if authURL == "" {
+		return errors.New("authentication URL not available")
+	}
+
+	log.Info("auth_url_generated", "url", authURL)
+	fmt.Println("Open this URL to authenticate: " + authURL)
+
+	go startAuthServer()
+	log.Info("auth_server_started")
+
+	client = <-authChannel
+	log.Info("authentication_completed")
+
+	if err := shutdownAuthServer(); err != nil {
+		return fmt.Errorf("failed to shutdown auth server: %w", err)
+	}
+
+	authDone = true
+	return nil
+}
+
+func shutdownAuthServer() error {
+	shutdownCtx, cancel := context.WithTimeout(backgroundCtx, shutdownTimeout)
+	defer cancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
 	}
 	return nil
 }
 
-//-> Auth and auth server functions
-
-// startServer starts the gin server to receive the auth token and makes the program crash if there is an error
-func startServer() {
-	err := srv.ListenAndServe()
-	if errors.Is(err, http.ErrServerClosed) {
-		log.Info("Server per l'autenticazione chiuso con successo")
-	} else if err != nil {
-		log.Fatal("[Spotify] Chiusura server", "error", err)
-	}
-}
-
-/*
-Auth authenticates the user and saves the token in the data/auth/token.json file
-Returns an error, if present
-*/
-func Auth() (err error) {
-	authenticator = apiauth.New(apiauth.WithRedirectURL("http://localhost/api/auth"), apiauth.WithScopes(apiauth.ScopeUserReadPrivate, apiauth.ScopePlaylistReadPrivate, apiauth.ScopePlaylistReadCollaborative, apiauth.ScopePlaylistModifyPrivate, apiauth.ScopePlaylistModifyPublic))
-
-	token, err := readAuthToken()
-	if err == nil {
-		if token.Valid() {
-			//Token expired
-			log.Info("Token per l'autenticazione scaduto. Verrà rieffettuata l'autenticazione.")
-			token, err = authenticator.RefreshToken(context, token)
-			if err != nil {
-				log.Error("Errore nel refresh del token per l'autenticazione: " + err.Error())
-				return err
-			}
-		}
-		client = api.New(authenticator.Client(context, token))
-		authDone = true
-		return nil
-
-	} else {
-		//authURL generation
-		authURL := authenticator.AuthURL(authVars.State)
-		log.Info("URL per l'autenticazione generata")
-
-		fmt.Println("Apri questo URL per autenticarti: " + authURL)
-		if authURL == "" {
-			fmt.Println("Errore: URL per l'autenticazione non disponibile")
-			return errors.New("URL di autenticazione non disponibile")
-		}
-
-		// Starting the server
-		log.Info("Avvio il server per l'autenticazione...")
-
-		go startServer()
-
-		// Wait for auth to complete
-		client = <-ch
-
-		// Auth completed
-		log.Info("Autenticazione completata")
-
-		// Closing the server
-		shutdownCtx, shutdownRelease := ctx.WithTimeout(ctx.Background(), 10*time.Second)
-		defer shutdownRelease()
-
-		err = srv.Shutdown(shutdownCtx)
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatal("Errore nella chiusura del server: " + err.Error())
-		}
-
-		authDone = true
-		return nil
-	}
-}
-
-// authEndpoint is the authentication endpoint for the gin (http) server
-func authEndpoint(ctx *gin.Context) {
-	token, err := authenticator.Token(context, authVars.State, ctx.Request)
+func handleAuthCallback(ginCtx *gin.Context) {
+	token, err := authenticator.Token(backgroundCtx, authVars.State, ginCtx.Request)
 	if err != nil {
-		log.Error("Ottenimento del token da Spotify: ", "error", err)
-		ctx.String(http.StatusNotFound, "Ottenimento del token da Spotify: "+err.Error())
+		log.Error("token_retrieval_failed", "error", err)
+		ginCtx.String(http.StatusBadRequest, "Authentication failed: "+err.Error())
 		return
 	}
 
-	err = saveAuthToken(token)
-	if err != nil {
-		log.Error("Errore nel salvataggio del token per l'autenticazione: " + err.Error())
+	if err := saveAuthToken(token); err != nil {
+		log.Error("token_save_failed", "error", err)
 	}
 
-	ctx.String(http.StatusOK, "Autenticazione completata con successo. Ora puoi chiudere questa pagina.")
-
-	//Continue the auth process and send the client
-	ch <- api.New(authenticator.Client(context, token))
+	ginCtx.String(http.StatusOK, "Authentication successful. You can close this page.")
+	authChannel <- api.New(authenticator.Client(backgroundCtx, token))
 }
 
-/*
-readAuthToken reads the auth token from the data/auth/token.json file.
-Returns the token and an error, if present
-*/
-func readAuthToken() (token *oauth2.Token, err error) {
-	token = &oauth2.Token{}
-	data, err := os.ReadFile("data/auth/token.json")
+func readAuthToken() (*oauth2.Token, error) {
+	data, err := os.ReadFile(authTokenFilePath)
 	if errors.Is(err, os.ErrNotExist) {
-		log.Warn("File data/auth/token.json non esistente. Verrà rieffettuata l'autenticazione.")
-		return
-	} else if err != nil {
-		return
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read token file: %w", err)
 	}
 
-	err = json.Unmarshal(data, token)
-	if err != nil {
-		return
+	token := &oauth2.Token{}
+	if err := json.Unmarshal(data, token); err != nil {
+		return nil, fmt.Errorf("failed to parse token: %w", err)
 	}
-	log.Info("Token per l'autenticazione letto da data/auth/token.json")
+
+	log.Info("auth_token_loaded", "path", authTokenFilePath)
 	return token, nil
 }
 
-/*
-saveAuthToken saves the auth token (given as parameter) to the data/auth/token.json file
-Returns an error, if present
-*/
-func saveAuthToken(token *oauth2.Token) (err error) {
+func saveAuthToken(token *oauth2.Token) error {
 	data, err := json.Marshal(token)
 	if err != nil {
-		return
+		return fmt.Errorf("failed to marshal token: %w", err)
 	}
 
-	//Write file
-	err = os.WriteFile("data/auth/token.json", data, 0644)
-	if err != nil {
-		return
+	if err := os.WriteFile(authTokenFilePath, data, 0600); err != nil {
+		return fmt.Errorf("failed to write token file: %w", err)
 	}
-	log.Info("Token per l'autenticazione salvato in data/auth/token.json")
+
+	log.Info("auth_token_saved", "path", authTokenFilePath)
 	return nil
 }
 
-//-> Playlist, track and user functions
-
-// GetPlaylists returns the playlists of the authenticated user and an error, if present
-func GetPlaylists() (pl []api.SimplePlaylist, err error) {
-	pl = []api.SimplePlaylist{}
-	user, err := client.CurrentUser(context)
+// GetPlaylists returns the playlists of the authenticated user
+func GetPlaylists() ([]api.SimplePlaylist, error) {
+	user, err := client.CurrentUser(backgroundCtx)
 	if err != nil {
-		return
+		return nil, fmt.Errorf("failed to get current user: %w", err)
 	}
-	res, err := client.GetPlaylistsForUser(context, user.ID)
-	return res.Playlists, err
+
+	result, err := client.GetPlaylistsForUser(backgroundCtx, user.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get playlists: %w", err)
+	}
+
+	return result.Playlists, nil
 }
 
-// GetTracks returns the tracks of a playlist, given its ID, and an error, if present
+// GetTracks returns all tracks from a playlist
 func GetTracks(playlistID api.ID) ([]api.PlaylistItem, error) {
-	tracklist := []api.PlaylistItem{}
-	res, err := client.GetPlaylistItems(context, playlistID)
-	if err != nil {
-		return nil, err
-	}
-	tracklist = append(tracklist, res.Items...)
-	for {
-		err = client.NextPage(context, res)
-		if err == api.ErrNoMorePages {
-			return tracklist, nil
-		} else if err != nil {
-			return nil, err
-		}
-		tracklist = append(tracklist, res.Items...)
-	}
+	return fetchPlaylistItems(playlistID, func(item api.PlaylistItem) bool {
+		return true
+	})
 }
 
-// GetTrackIDs returns the IDs of the tracks (only music not podcasts) of a playlist, given its ID, and an error, if present
-func GetTrackIDs(playlistID api.ID) (trackIDs []api.ID, err error) {
-	tracklist := []api.PlaylistItem{}
-	res, err := client.GetPlaylistItems(context, playlistID)
+// GetTrackIDs returns only music track IDs from a playlist (excludes podcasts)
+func GetTrackIDs(playlistID api.ID) ([]api.ID, error) {
+	items, err := fetchPlaylistItems(playlistID, func(item api.PlaylistItem) bool {
+		return item.Track.Track.ID != ""
+	})
 	if err != nil {
 		return nil, err
 	}
-	tracklist = append(tracklist, res.Items...)
-	for {
-		err = client.NextPage(context, res)
-		if err == api.ErrNoMorePages {
-			break
-		} else if err != nil {
-			return nil, err
+
+	trackIDs := make([]api.ID, 0, len(items))
+	for _, item := range items {
+		if item.Track.Track.ID == "" {
+			log.Warn("skipping_unavailable_track", "playlist_id", playlistID)
+			continue
 		}
-		tracklist = append(tracklist, res.Items...)
+		trackIDs = append(trackIDs, item.Track.Track.ID)
 	}
-	//Get track IDs from the tracklist
-	for _, t := range tracklist {
-		if t.Track.Track.ID == "" {
-			log.Warn("Brano non disponibile, potrebbe essere un podcast o un brano non disponibile su Spotify")
-		} else {
-			trackIDs = append(trackIDs, t.Track.Track.ID)
-		}
-	}
+
 	return trackIDs, nil
 }
 
-// GetUserID returns the ID of the authenticated user and an error, if present
-func GetUserID() (string, error) {
-	user, err := client.CurrentUser(context)
+func fetchPlaylistItems(playlistID api.ID, filter func(api.PlaylistItem) bool) ([]api.PlaylistItem, error) {
+	result, err := client.GetPlaylistItems(backgroundCtx, playlistID)
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("failed to get playlist items: %w", err)
+	}
+
+	items := make([]api.PlaylistItem, 0, result.Total)
+	for {
+		for _, item := range result.Items {
+			if filter(item) {
+				items = append(items, item)
+			}
+		}
+
+		err = client.NextPage(backgroundCtx, result)
+		if errors.Is(err, api.ErrNoMorePages) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch next page: %w", err)
+		}
+	}
+
+	return items, nil
+}
+
+// GetUserID returns the ID of the authenticated user
+func GetUserID() (string, error) {
+	user, err := client.CurrentUser(backgroundCtx)
+	if err != nil {
+		return "", fmt.Errorf("failed to get current user: %w", err)
 	}
 	return user.ID, nil
 }
 
-/*
-GetTrackDetails returns the details (name, artists) for a list of track IDs
-*/
+// GetTrackDetails returns full track details for a list of track IDs
 func GetTrackDetails(trackIDs []api.ID) ([]*api.FullTrack, error) {
 	if len(trackIDs) == 0 {
 		return []*api.FullTrack{}, nil
 	}
 
-	var allTracks []*api.FullTrack
+	allTracks := make([]*api.FullTrack, 0, len(trackIDs))
 
-	// L'API Spotify permette massimo 50 tracce per chiamata
-	for i := 0; i < len(trackIDs); i += 50 {
-		var batchIDs []api.ID
-		if i+50 > len(trackIDs) {
-			batchIDs = trackIDs[i:]
-		} else {
-			batchIDs = trackIDs[i : i+50]
+	for i := 0; i < len(trackIDs); i += tracksPerBatch {
+		end := i + tracksPerBatch
+		if end > len(trackIDs) {
+			end = len(trackIDs)
 		}
+		batch := trackIDs[i:end]
 
-		tracks, err := client.GetTracks(context, batchIDs)
+		tracks, err := client.GetTracks(backgroundCtx, batch)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("failed to get tracks batch %d-%d: %w", i, end, err)
 		}
-
 		allTracks = append(allTracks, tracks...)
 	}
 
 	return allTracks, nil
 }
 
-/*
-AddTracksToPlaylist adds the tracks (given the ID) from trackList to playlist given its ID (playlistID)
-Returns an error, if present
-*/
-func AddTracksToPlaylist(trackList []api.ID, playlistID api.ID) (err error) {
-	if len(trackList) > 100 {
-		for i := 0; i < len(trackList); i += 100 {
-			var tempTrackList []api.ID
-			if i+100 > len(trackList) {
-				tempTrackList = trackList[i:]
-			} else {
-				tempTrackList = trackList[i : i+100]
-			}
-			_, err = client.AddTracksToPlaylist(context, playlistID, tempTrackList...)
-			if err != nil {
-				return err
-			}
-		}
-	} else {
-		_, err = client.AddTracksToPlaylist(context, playlistID, trackList...)
-		if err != nil {
-			return err
-		}
+// AddTracksToPlaylist adds tracks to a playlist in batches
+func AddTracksToPlaylist(trackIDs []api.ID, playlistID api.ID) error {
+	if len(trackIDs) == 0 {
+		return nil
 	}
-	return nil
-}
 
-/*
-RemoveTracksFromPlaylist removes the tracks (given the ID) from trackList from the playlist given its ID (playlistID)
-Returns an error, if present
-*/
-func RemoveTracksFromPlaylist(trackList []api.ID, playlistID api.ID) (err error) {
-	_, err = client.RemoveTracksFromPlaylist(context, playlistID, trackList...)
-	if err != nil {
-		return err
+	for i := 0; i < len(trackIDs); i += tracksPerAddBatch {
+		end := i + tracksPerAddBatch
+		if end > len(trackIDs) {
+			end = len(trackIDs)
+		}
+		batch := trackIDs[i:end]
+
+		if _, err := client.AddTracksToPlaylist(backgroundCtx, playlistID, batch...); err != nil {
+			return fmt.Errorf("failed to add tracks batch %d-%d: %w", i, end, err)
+		}
 	}
 
 	return nil
 }
 
-func SavePlaylistAsJSON(p api.SimplePlaylist, userID string) (backupDir string, err error) {
-	//Get tracks and convert to JSON
-	tracks, err := GetTracks(p.ID)
+// RemoveTracksFromPlaylist removes tracks from a playlist
+func RemoveTracksFromPlaylist(trackIDs []api.ID, playlistID api.ID) error {
+	if _, err := client.RemoveTracksFromPlaylist(backgroundCtx, playlistID, trackIDs...); err != nil {
+		return fmt.Errorf("failed to remove tracks: %w", err)
+	}
+	return nil
+}
+
+// SavePlaylistAsJSON saves a playlist backup to JSON file
+func SavePlaylistAsJSON(playlist api.SimplePlaylist, userID string) (string, error) {
+	trackIDs, err := GetTrackIDs(playlist.ID)
 	if err != nil {
-		return backupDir, err
+		return "", fmt.Errorf("failed to get track IDs: %w", err)
 	}
 
-	var trackIDS []api.ID
-	for _, t := range tracks {
-		if t.Track.Track.ID == "" {
-			log.Warn("Brano non disponibile, potrebbe essere un podcast o un brano non disponibile su Spotify")
-		} else {
-			trackIDS = append(trackIDS, t.Track.Track.ID)
-		}
+	backup := Playlist{
+		ID:       playlist.ID,
+		Name:     playlist.Name,
+		TrackIDs: trackIDs,
 	}
-	playlist := Playlist{
-		ID:       p.ID,
-		Name:     p.Name,
-		TrackIDs: trackIDS,
-	}
-	jsonData, err := json.Marshal(playlist)
+
+	jsonData, err := json.Marshal(backup)
 	if err != nil {
-		return backupDir, err
+		return "", fmt.Errorf("failed to marshal playlist: %w", err)
 	}
 
-	today := time.Now().Format("2006-01-02")
-	// Save directory based on if it's a user playlist or not
-	if p.Owner.ID != userID {
-		backupDir = "data/backup/" + userID + "/altre/" + today
-		err = os.MkdirAll(backupDir, 0755)
-		if err != nil {
-			return backupDir, err
-		}
-	} else {
-		// Create directory with userID and today's date
-		backupDir = "data/backup/" + userID + "/" + today
-		err = os.MkdirAll(backupDir, 0755)
-		if err != nil {
-			return backupDir, err
-		}
+	backupDir := buildBackupDirectory(playlist, userID)
+	if err := os.MkdirAll(backupDir, 0755); err != nil {
+		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	//Write file
-	err = os.WriteFile(backupDir+"/"+string(p.ID)+".json", jsonData, 0644)
-	if err != nil {
-		return backupDir, err
+	filePath := backupDir + "/" + string(playlist.ID) + ".json"
+	if err := os.WriteFile(filePath, jsonData, 0644); err != nil {
+		return "", fmt.Errorf("failed to write backup file: %w", err)
 	}
 
+	log.Info("playlist_backup_saved", "playlist_id", playlist.ID, "path", filePath)
 	return backupDir, nil
+}
+
+func buildBackupDirectory(playlist api.SimplePlaylist, userID string) string {
+	today := time.Now().Format("2006-01-02")
+
+	if playlist.Owner.ID != userID {
+		return fmt.Sprintf("%s/%s/altre/%s", backupDirPath, userID, today)
+	}
+	return fmt.Sprintf("%s/%s/%s", backupDirPath, userID, today)
+}
+
+// GetArtistDetails returns details for an artist
+func GetArtistDetails(artistID api.ID) (*api.FullArtist, error) {
+	artist, err := client.GetArtist(backgroundCtx, artistID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get artist details: %w", err)
+	}
+	return artist, nil
 }

@@ -7,32 +7,44 @@ import (
 	"github.com/joho/godotenv"
 )
 
-type Config struct {
-	LogLevel string
+// AppConfig holds the application configuration loaded from environment variables.
+type AppConfig struct {
+	LogLevel     string
+	GeminiAPIKey string
 }
 
-var Envs = initConfig()
-
-// InitConfig initializes the configuration by reading the environment variables stored in the .env file.
-func initConfig() Config {
-	// Load the .env file
-	err := godotenv.Load()
-	if err != nil {
-		fmt.Println("Errore durante il caricamento del file .env. Controlla che sia presente nella stessa cartella dell'eseguibile e che contenga le informazioni necessarie come da documentazione.")
-		fmt.Println()
-		fmt.Print("Premi invio per uscire...")
-		fmt.Scanf("\n")
-		panic("CONFIG: Error loading .env file")
+// Load reads environment variables from .env file and returns the application configuration.
+// Returns an error if the .env file cannot be loaded or if required configuration is missing.
+func Load() (*AppConfig, error) {
+	if err := godotenv.Load(); err != nil {
+		return nil, fmt.Errorf("failed to load .env file: %w", err)
 	}
 
-	return Config{
-		LogLevel: getEnv("LOG_LEVEL", "WARN"),
+	config := &AppConfig{
+		LogLevel:     getEnv("LOG_LEVEL", "WARN"),
+		GeminiAPIKey: os.Getenv("GEMINI_API_KEY"),
 	}
+
+	if err := config.Validate(); err != nil {
+		return nil, err
+	}
+
+	return config, nil
 }
 
-// GetEnv returns the value of an environment variable if it exists, otherwise it returns the fallback value, provided as a parameter.
-func getEnv(key string, fallback string) string {
-	if value, ok := os.LookupEnv(key); ok {
+// Validate checks that all required configuration fields are present.
+// Returns an error describing which required fields are missing.
+func (c *AppConfig) Validate() error {
+	if c.GeminiAPIKey == "" {
+		return fmt.Errorf("missing required environment variable: GEMINI_API_KEY")
+	}
+
+	return nil
+}
+
+// getEnv returns the value of an environment variable if set, otherwise returns the fallback.
+func getEnv(key, fallback string) string {
+	if value, exists := os.LookupEnv(key); exists {
 		return value
 	}
 	return fallback
