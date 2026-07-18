@@ -29,5 +29,3 @@ Technical specifications using the [OpenSpec](https://openspec.dev/) format:
 - [`oauth2-flow.openspec.yaml`](../specs/oauth2-flow.openspec.yaml) - Spotify OAuth2 authentication
 - [`cli-interface.openspec.yaml`](../specs/cli-interface.openspec.yaml) - CLI commands and TUI
 - [`backup-restore.openspec.yaml`](../specs/backup-restore.openspec.yaml) - Backup/restore subsystem
-
-Legacy/deprecated specs are in [`specs/legacy/`](../specs/legacy/).
