@@ -5,6 +5,12 @@
 # Kilo context directory (agent configs, session summaries)
 .kilo/
 
+# Claude Code context directory
+.claude/
+
+# OpenSpec configuration
+openspec/
+
 # Auth and other data files
 data
 
