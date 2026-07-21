@@ -471,3 +471,118 @@ func GetArtistDetails(artistID api.ID) (*api.FullArtist, error) {
 	}
 	return artist, nil
 }
+
+// SearchTrackOnSpotify searches for a track on Spotify by title and artist
+func SearchTrackOnSpotify(title, artist string) (*api.FullTrack, error) {
+	query := fmt.Sprintf("track:%s artist:%s", title, artist)
+	results, err := client.Search(backgroundCtx, query, api.SearchTypeTrack)
+	if err != nil {
+		return nil, fmt.Errorf("search failed: %w", err)
+	}
+
+	if results.Tracks == nil || len(results.Tracks.Tracks) == 0 {
+		return nil, fmt.Errorf("no results found for '%s' by %s", title, artist)
+	}
+
+	// Return the first result
+	track := &results.Tracks.Tracks[0]
+	return track, nil
+}
+
+// CreatePlaylist creates a new playlist and adds tracks to it
+func CreatePlaylist(name string, trackIDs []api.ID) (*api.FullPlaylist, error) {
+	userID, err := GetUserID()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get user ID: %w", err)
+	}
+
+	playlist, err := client.CreatePlaylistForUser(backgroundCtx, userID, name, "", false, false)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create playlist: %w", err)
+	}
+
+	if len(trackIDs) > 0 {
+		if err := AddTracksToPlaylist(trackIDs, playlist.ID); err != nil {
+			return nil, fmt.Errorf("failed to add tracks: %w", err)
+		}
+	}
+
+	return playlist, nil
+}
+
+// GetLikedSongs returns all liked songs for the authenticated user
+func GetLikedSongs() ([]api.SavedTrack, error) {
+	var allTracks []api.SavedTrack
+
+	result, err := client.CurrentUsersTracks(backgroundCtx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get liked songs: %w", err)
+	}
+
+	allTracks = append(allTracks, result.Tracks...)
+
+	for {
+		err = client.NextPage(backgroundCtx, result)
+		if errors.Is(err, api.ErrNoMorePages) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch next page of liked songs: %w", err)
+		}
+		allTracks = append(allTracks, result.Tracks...)
+	}
+
+	return allTracks, nil
+}
+
+// GetOrphanedLikedSongs returns liked songs that are not in any playlist
+func GetOrphanedLikedSongs(excludedPlaylistIDs []string) ([]api.SavedTrack, error) {
+	likedSongs, err := GetLikedSongs()
+	if err != nil {
+		return nil, err
+	}
+
+	// Build set of all track IDs in playlists
+	playlistTrackIDs := make(map[api.ID]bool)
+
+	playlists, err := GetPlaylists()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get playlists: %w", err)
+	}
+
+	// Build exclusion set
+	excludedIDs := make(map[string]bool)
+	for _, id := range excludedPlaylistIDs {
+		excludedIDs[id] = true
+	}
+
+	for _, playlist := range playlists {
+		// Skip excluded playlists
+		if excludedIDs[string(playlist.ID)] {
+			continue
+		}
+
+		trackIDs, err := GetTrackIDs(playlist.ID)
+		if err != nil {
+			log.Warn("failed_to_get_playlist_tracks", map[string]interface{}{
+				"playlist_id": playlist.ID,
+				"error":       err.Error(),
+			})
+			continue
+		}
+
+		for _, trackID := range trackIDs {
+			playlistTrackIDs[trackID] = true
+		}
+	}
+
+	// Filter liked songs not in any playlist
+	var orphans []api.SavedTrack
+	for _, track := range likedSongs {
+		if !playlistTrackIDs[track.ID] {
+			orphans = append(orphans, track)
+		}
+	}
+
+	return orphans, nil
+}

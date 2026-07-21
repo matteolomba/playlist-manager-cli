@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"playlist-manager/pkg/version"
+	"strconv"
 )
 
 // HandleCLI gestisce i comandi da linea di comando
@@ -15,6 +16,9 @@ func HandleCLI(args []string) error {
 	command := args[0]
 
 	switch command {
+	case "--version", "-v":
+		fmt.Printf("playlist-manager v%s\n", version.Version)
+		return nil
 	case "ai":
 		return HandleAICommand(args[1:])
 	case "linked":
@@ -41,6 +45,25 @@ func HandleCLI(args []string) error {
 			return fmt.Errorf("parametro backup_file mancante")
 		}
 		return HandleRestorePlaylist(args[1])
+	case "orphans":
+		opts := OrphanOptions{DryRun: true}
+		for i := 1; i < len(args); i++ {
+			switch args[i] {
+			case "--create":
+				opts.Create = true
+				opts.DryRun = false
+			case "--dry-run":
+				opts.DryRun = true
+			case "--json":
+				opts.JSONOutput = true
+			case "--exclude":
+				if i+1 < len(args) {
+					opts.ExcludeIDs = append(opts.ExcludeIDs, args[i+1])
+					i++
+				}
+			}
+		}
+		return HandleOrphans(opts)
 	case "help", "-h", "--help":
 		PrintUsage()
 		return nil
@@ -85,10 +108,40 @@ func HandleAICommand(args []string) error {
 		return HandleAIUpdate(args[1], args[2])
 	case "sort":
 		if len(args) < 2 {
-			fmt.Println("Uso: playlist-manager ai sort <source_playlist_id>")
+			fmt.Println("Uso: playlist-manager ai sort <source_playlist_id> [--yes]")
 			return fmt.Errorf("parametro source_playlist_id mancante")
 		}
-		return HandleAISort(args[1])
+		skipConfirm := false
+		for i := 2; i < len(args); i++ {
+			if args[i] == "--yes" || args[i] == "-y" {
+				skipConfirm = true
+			}
+		}
+		return HandleAISort(args[1], skipConfirm)
+	case "suggest":
+		if len(args) < 2 {
+			fmt.Println("Uso: playlist-manager ai suggest <playlist_id> [--count N] [--json] [--interactive]")
+			return fmt.Errorf("parametro playlist_id mancante")
+		}
+		opts := SuggestOptions{Count: 5, Interactive: true}
+		for i := 2; i < len(args); i++ {
+			switch args[i] {
+			case "--count":
+				if i+1 < len(args) {
+					n, err := strconv.Atoi(args[i+1])
+					if err == nil && n > 0 {
+						opts.Count = n
+					}
+					i++
+				}
+			case "--json":
+				opts.JSONOutput = true
+				opts.Interactive = false
+			case "--interactive":
+				opts.Interactive = true
+			}
+		}
+		return HandleAISuggest(args[1], opts)
 	default:
 		fmt.Printf("Sottocomando AI sconosciuto: %s\n\n", subcommand)
 		PrintAIUsage()
@@ -110,6 +163,37 @@ func HandleLinkedCommand(args []string) error {
 		return HandleLinkedList()
 	case "menu":
 		return HandleLinkedMenu()
+	case "sync":
+		if len(args) < 2 {
+			fmt.Println("Uso: playlist-manager linked sync <playlist_id> [--dry-run] [--json] [--add-only] [--remove-only]")
+			return fmt.Errorf("parametro playlist_id mancante")
+		}
+		opts := LinkedSyncOptions{}
+		for i := 2; i < len(args); i++ {
+			switch args[i] {
+			case "--dry-run":
+				opts.DryRun = true
+			case "--json":
+				opts.JSONOutput = true
+			case "--add-only":
+				opts.AddOnly = true
+			case "--remove-only":
+				opts.RemoveOnly = true
+			}
+		}
+		return HandleLinkedSync(args[1], opts)
+	case "show":
+		if len(args) < 2 {
+			fmt.Println("Uso: playlist-manager linked show <playlist_id> [--json]")
+			return fmt.Errorf("parametro playlist_id mancante")
+		}
+		jsonOutput := false
+		for i := 2; i < len(args); i++ {
+			if args[i] == "--json" {
+				jsonOutput = true
+			}
+		}
+		return HandleLinkedShow(args[1], jsonOutput)
 	default:
 		fmt.Printf("Sottocomando linked sconosciuto: %s\n\n", subcommand)
 		PrintLinkedUsage()
@@ -156,5 +240,7 @@ func PrintAIUsage() {
 func PrintLinkedUsage() {
 	fmt.Println("Comandi linked disponibili:")
 	fmt.Println("  list                             Mostra playlist collegate configurate")
+	fmt.Println("  show <id> [--json]               Mostra dettagli di una playlist collegata")
+	fmt.Println("  sync <id> [--dry-run] [--json]   Sincronizza una playlist collegata")
 	fmt.Println("  menu                             Apri menu interattivo per gestire linked")
 }

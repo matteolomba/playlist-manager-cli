@@ -9,6 +9,8 @@ import (
 	"playlist-manager/internal/gemini"
 	"playlist-manager/internal/spotify"
 	"playlist-manager/pkg/utils"
+	"strconv"
+	"strings"
 
 	"github.com/savioxavier/termlink"
 	api "github.com/zmb3/spotify/v2"
@@ -32,6 +34,17 @@ func LoadAIConfig() (*AIConfig, error) {
 	var cfg AIConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("failed to parse AI config: %w", err)
+	}
+
+	// Validate config and log warnings
+	if validationErrors := ValidateAIConfig(&cfg); len(validationErrors) > 0 {
+		for _, ve := range validationErrors {
+			log.Warn("ai_config_validation_error", map[string]interface{}{
+				"index":   ve.Index,
+				"field":   ve.Field,
+				"message": ve.Message,
+			})
+		}
 	}
 
 	return &cfg, nil
@@ -104,6 +117,11 @@ func AIMenu() error {
 			if err := aiSortMenu(); err != nil {
 				return err
 			}
+		case 7:
+			utils.ClearTerminal()
+			if err := aiSuggestMenu(); err != nil {
+				return err
+			}
 		default:
 			fmt.Println("❌ Scelta non valida")
 		}
@@ -136,6 +154,7 @@ func displayAIMenuHeader() {
 		{"🗑️", "Rimuovi playlist dalla configurazione AI"},
 		{"✏️", "Modifica descrizione playlist AI"},
 		{"🔄", "Smista playlist con AI"},
+		{"💡", "Suggerisci canzoni per playlist"},
 	}
 
 	for index, option := range options {
@@ -606,7 +625,7 @@ func executeAISort(ctx context.Context, geminiClient *gemini.Client, sourcePlayl
 		}
 
 		trackInfo := extractTrackInfo(*track.Track.Track)
-		destinationIndex, err := geminiClient.AnalyzeTrack(ctx, trackInfo, geminiPlaylists)
+		classification, err := geminiClient.AnalyzeTrack(ctx, trackInfo, geminiPlaylists)
 
 		if err != nil {
 			log.Warn("track_analysis_failed", map[string]interface{}{
@@ -616,13 +635,7 @@ func executeAISort(ctx context.Context, geminiClient *gemini.Client, sourcePlayl
 			continue
 		}
 
-		if destinationIndex == -1 {
-			log.Warn("gemini_response_parse_failed", map[string]interface{}{
-				"track_name": trackInfo.Name,
-			})
-			continue
-		}
-
+		destinationIndex := classification.PlaylistIndex - 1 // Convert to 0-based
 		destinationPlaylist := destinationPlaylists[destinationIndex]
 
 		if err := moveTrackToDestination(track, trackInfo, sourcePlaylist, destinationPlaylist); err != nil {
@@ -633,7 +646,8 @@ func executeAISort(ctx context.Context, geminiClient *gemini.Client, sourcePlayl
 			continue
 		}
 
-		fmt.Printf("✅ %d/%d: '%s' spostata in '%s'\n", index+1, len(tracks), trackInfo.Name, destinationPlaylist.Name)
+		fmt.Printf("✅ %d/%d: '%s' spostata in '%s' (confidence: %.0f%%)\n",
+			index+1, len(tracks), trackInfo.Name, destinationPlaylist.Name, classification.Confidence*100)
 		tracksMoved++
 	}
 
@@ -730,9 +744,13 @@ func convertToGeminiPlaylists(playlists []AIPlaylist) []gemini.AIPlaylist {
 	result := make([]gemini.AIPlaylist, len(playlists))
 	for index, playlist := range playlists {
 		result[index] = gemini.AIPlaylist{
-			ID:          playlist.ID,
-			Name:        playlist.Name,
-			Description: playlist.Description,
+			ID:             playlist.ID,
+			Name:           playlist.Name,
+			Description:    playlist.Description,
+			NeedsLyrics:    playlist.NeedsLyrics,
+			NeedsWebSearch: playlist.NeedsWebSearch,
+			CustomPrompt:   playlist.CustomPrompt,
+			MaxSuggestions: playlist.MaxSuggestions,
 		}
 	}
 	return result
@@ -769,7 +787,7 @@ func AISortPlaylist(sourcePlaylistID string) error {
 		return fmt.Errorf("errore nel recupero dell'ID utente: %w", err)
 	}
 
-	sourcePlaylist := findPlaylistByID(playlists, userID, sourcePlaylistID)
+	sourcePlaylist := spotify.FindPlaylistByID(playlists, userID, sourcePlaylistID)
 	if sourcePlaylist == nil {
 		return fmt.Errorf("playlist sorgente con ID '%s' non trovata", sourcePlaylistID)
 	}
@@ -791,11 +809,258 @@ func AISortPlaylist(sourcePlaylistID string) error {
 	return executeAISort(ctx, geminiClient, sourcePlaylist, destinationPlaylists)
 }
 
-func findPlaylistByID(playlists []api.SimplePlaylist, userID string, playlistID string) *api.SimplePlaylist {
-	for _, playlist := range playlists {
-		if playlist.Owner.ID == userID && string(playlist.ID) == playlistID {
-			return &playlist
+func aiSuggestMenu() error {
+	fmt.Println("💡 -> Suggerimenti Canzoni <- 💡")
+	fmt.Println("=================================")
+	fmt.Println()
+
+	if !spotify.IsAuthenticated() {
+		fmt.Println("❌ Devi essere autenticato per usare questa funzione")
+		return nil
+	}
+
+	aiConfig, err := LoadAIConfig()
+	if err != nil {
+		log.Error("ai_config_load_failed", err, nil)
+		return err
+	}
+
+	if len(aiConfig.Playlists) == 0 {
+		fmt.Println("❌ Nessuna playlist configurata per l'AI")
+		fmt.Println("   Usa l'opzione 'Aggiungi playlist alla configurazione AI' prima")
+		return nil
+	}
+
+	// Show configured playlists
+	fmt.Println("🎵 Playlist configurate:")
+	for i, p := range aiConfig.Playlists {
+		fmt.Printf("%d. %s\n", i+1, p.Name)
+	}
+
+	fmt.Println("🔙 0. Annulla")
+	fmt.Println()
+	fmt.Print("❓ Per quale playlist vuoi suggerimenti? ")
+
+	var selection int
+	if _, err := fmt.Scan(&selection); err != nil {
+		return err
+	}
+
+	if selection == 0 {
+		return nil
+	}
+
+	if selection < 1 || selection > len(aiConfig.Playlists) {
+		fmt.Println("❌ Selezione non valida")
+		return nil
+	}
+
+	selectedPlaylist := aiConfig.Playlists[selection-1]
+
+	// Ask for count
+	fmt.Print("\n❓ Quanti suggerimenti? (default 5): ")
+	var countStr string
+	fmt.Scanln(&countStr)
+	count := 5
+	if countStr != "" {
+		if n, err := strconv.Atoi(countStr); err == nil && n > 0 {
+			count = n
 		}
 	}
+
+	// Get sample tracks
+	tracks, err := spotify.GetTracks(api.ID(selectedPlaylist.ID))
+	if err != nil {
+		return fmt.Errorf("errore nel recupero delle tracce: %w", err)
+	}
+
+	sampleTracks := make([]gemini.TrackInfo, 0, 10)
+	for i, track := range tracks {
+		if i >= 10 {
+			break
+		}
+		if track.Track.Track == nil {
+			continue
+		}
+		artists := make([]string, len(track.Track.Track.Artists))
+		for j, a := range track.Track.Track.Artists {
+			artists[j] = a.Name
+		}
+		sampleTracks = append(sampleTracks, gemini.TrackInfo{
+			Name:    track.Track.Track.Name,
+			Artists: artists,
+			Album:   track.Track.Track.Album.Name,
+		})
+	}
+
+	// Create Gemini client
+	appConfig, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("errore nel caricamento della configurazione: %w", err)
+	}
+
+	ctx := context.Background()
+	geminiClient, err := gemini.NewClient(ctx, appConfig.GeminiAPIKey)
+	if err != nil {
+		return fmt.Errorf("errore nell'inizializzazione del client Gemini: %w", err)
+	}
+
+	type SuggestionResult struct {
+		gemini.SuggestedSong
+		SpotifyID  string
+		SpotifyURL string
+		Found      bool
+	}
+
+	var results []SuggestionResult
+	seenTitles := make(map[string]bool)
+
+	// fetchSuggestions fetches N suggestions and appends to results
+	fetchSuggestions := func(n int) error {
+		suggestions, err := geminiClient.SuggestSongs(ctx, selectedPlaylist.Name, selectedPlaylist.Description, sampleTracks, n)
+		if err != nil {
+			return fmt.Errorf("errore nel generare i suggerimenti: %w", err)
+		}
+
+		for _, s := range suggestions {
+			key := strings.ToLower(s.Title + "||" + s.Artist)
+			if seenTitles[key] {
+				continue
+			}
+			seenTitles[key] = true
+
+			result := SuggestionResult{SuggestedSong: s}
+			track, err := spotify.SearchTrackOnSpotify(s.Title, s.Artist)
+			if err == nil && track != nil {
+				result.SpotifyID = string(track.ID)
+				result.SpotifyURL = string(track.ExternalURLs["spotify"])
+				result.Found = true
+			}
+			results = append(results, result)
+		}
+		return nil
+	}
+
+	// Initial fetch
+	if err := fetchSuggestions(count); err != nil {
+		return err
+	}
+
+	// Display suggestions
+	displaySuggestions := func() {
+		fmt.Printf("\n🎵 Suggerimenti per '%s' (%d totali):\n", selectedPlaylist.Name, len(results))
+		fmt.Println("================================")
+		for i, r := range results {
+			status := "❌ Non trovato"
+			if r.Found {
+				status = "✅ Spotify"
+			}
+			fmt.Printf("%d. %s - %s    [%s]\n", i+1, r.Artist, r.Title, status)
+			fmt.Printf("   💡 %s\n", r.Reason)
+		}
+	}
+
+	displaySuggestions()
+
+	// Interactive selection
+	fmt.Println("\nSeleziona brani da aggiungere:")
+	fmt.Println("  Numeri: 1,2,3    Range: 1-5    Tutti: all")
+	fmt.Println("  Altri suggerimenti: more        Fine: done")
+
+	var selectedIndices []int
+	for {
+		fmt.Print("> ")
+		var input string
+		fmt.Scanln(&input)
+		input = strings.TrimSpace(input)
+
+		switch strings.ToLower(input) {
+		case "done":
+			goto DONE_SUGGEST
+		case "all":
+			for i := range results {
+				selectedIndices = append(selectedIndices, i)
+			}
+			goto DONE_SUGGEST
+		case "more":
+			fmt.Printf("⏳ Richiesta di altri %d suggerimenti a Gemini...\n", count)
+			if err := fetchSuggestions(count); err != nil {
+				fmt.Printf("❌ Errore: %v\n", err)
+			} else {
+				displaySuggestions()
+			}
+			fmt.Println("\nSeleziona brani da aggiungere:")
+			fmt.Println("  Numeri: 1,2,3    Range: 1-5    Tutti: all    Fine: done")
+		default:
+			// Parse selection
+			parts := strings.Split(input, ",")
+			for _, part := range parts {
+				part = strings.TrimSpace(part)
+				if strings.Contains(part, "-") {
+					rangeParts := strings.Split(part, "-")
+					if len(rangeParts) == 2 {
+						start, err1 := strconv.Atoi(strings.TrimSpace(rangeParts[0]))
+						end, err2 := strconv.Atoi(strings.TrimSpace(rangeParts[1]))
+						if err1 == nil && err2 == nil && start >= 1 && end <= len(results) && start <= end {
+							for i := start; i <= end; i++ {
+								selectedIndices = append(selectedIndices, i-1)
+							}
+						}
+					}
+				} else {
+					if num, err := strconv.Atoi(part); err == nil && num >= 1 && num <= len(results) {
+						selectedIndices = append(selectedIndices, num-1)
+					}
+				}
+			}
+		}
+	}
+
+DONE_SUGGEST:
+	if len(selectedIndices) == 0 {
+		fmt.Println("Nessun brano selezionato.")
+		return nil
+	}
+
+	// Deduplicate
+	seen := make(map[int]bool)
+	var uniqueIndices []int
+	for _, idx := range selectedIndices {
+		if !seen[idx] {
+			seen[idx] = true
+			uniqueIndices = append(uniqueIndices, idx)
+		}
+	}
+
+	// Collect track IDs
+	var trackIDs []api.ID
+	for _, idx := range uniqueIndices {
+		if results[idx].Found {
+			trackIDs = append(trackIDs, api.ID(results[idx].SpotifyID))
+		}
+	}
+
+	if len(trackIDs) == 0 {
+		fmt.Println("Nessun brano trovato su Spotify.")
+		return nil
+	}
+
+	// Ask for playlist name
+	fmt.Print("\nNome nuova playlist: ")
+	var newPlaylistName string
+	fmt.Scanln(&newPlaylistName)
+	newPlaylistName = strings.TrimSpace(newPlaylistName)
+
+	if newPlaylistName == "" {
+		newPlaylistName = "Suggerimenti " + selectedPlaylist.Name
+	}
+
+	// Create playlist
+	playlist, err := spotify.CreatePlaylist(newPlaylistName, trackIDs)
+	if err != nil {
+		return fmt.Errorf("errore nella creazione della playlist: %w", err)
+	}
+
+	fmt.Printf("\n✅ Playlist '%s' creata con %d brani!\n", playlist.Name, len(trackIDs))
 	return nil
 }

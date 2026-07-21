@@ -1,9 +1,10 @@
 package utils
 
 import (
+	"crypto/rand"
 	"fmt"
 	"log/slog"
-	"math/rand"
+	"math/big"
 	"os"
 	"os/exec"
 	"runtime"
@@ -11,13 +12,17 @@ import (
 	"strings"
 )
 
-// RandomString generates a random alphanumeric string of the specified length.
+// RandomString generates a cryptographically secure random alphanumeric string of the specified length.
 func RandomString(length int) string {
 	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 	result := make([]byte, length)
 	for i := range result {
-		result[i] = charset[rand.Intn(len(charset))]
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(charset))))
+		if err != nil {
+			panic("crypto/rand failed: " + err.Error())
+		}
+		result[i] = charset[n.Int64()]
 	}
 	return string(result)
 }

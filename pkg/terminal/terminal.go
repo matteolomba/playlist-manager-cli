@@ -250,7 +250,7 @@ func handleBackupAllPlaylists() error {
 		return fmt.Errorf("recupero playlist: %w", err)
 	}
 
-	personalPlaylists := filterPersonalPlaylists(playlists, currentUserID)
+	personalPlaylists := spotify.FilterPersonalPlaylists(playlists, currentUserID)
 	log.Info("Playlist personali trovate", "count", len(personalPlaylists), "userID", currentUserID)
 
 	today := time.Now().Format("2006-01-02")
@@ -267,16 +267,6 @@ func handleBackupAllPlaylists() error {
 	fmt.Printf("✅ Backup completato! Salvate %d playlist personali.\n\n", savedCount)
 	waitForEnter()
 	return nil
-}
-
-func filterPersonalPlaylists(playlists []api.SimplePlaylist, ownerID string) []api.SimplePlaylist {
-	var personal []api.SimplePlaylist
-	for _, playlist := range playlists {
-		if playlist.Owner.ID == ownerID {
-			personal = append(personal, playlist)
-		}
-	}
-	return personal
 }
 
 func backupMultiplePlaylists(playlists []api.SimplePlaylist) (int, error) {

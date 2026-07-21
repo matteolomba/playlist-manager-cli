@@ -130,15 +130,78 @@ Playlist di destinazione disponibili:
 
 Comandi disponibili:
 - `list` - Mostra le playlist configurate per l'AI
+- `playlists` - Mostra le playlist Spotify disponibili
 - `add <playlist_id> "<descrizione>"` - Aggiungi playlist per l'AI
 - `remove <playlist_id>` - Rimuovi playlist dall'AI
+- `update <playlist_id> "<nuova_descrizione>"` - Aggiorna descrizione
 - `sort <source_playlist_id>` - Ordina una playlist usando l'AI
+- `suggest <playlist_id> [--count N] [--json]` - Suggerisci canzoni
 
 Esempi:
 ```bash
 ./playlist-manager ai list
 ./playlist-manager ai add 123abc "Playlist da ordinare per genere"
 ./playlist-manager ai sort 123abc
+./playlist-manager ai suggest 123abc --count 10
+./playlist-manager ai suggest 123abc --json
+```
+
+#### 8. **Suggerimenti Canzoni (AI)**
+```bash
+./playlist-manager ai suggest <playlist_id> [opzioni]
+```
+
+Opzioni:
+- `--count N` - Numero di suggerimenti (default 5)
+- `--json` - Output JSON per automazione
+- `--interactive` - Modalità interattiva con creazione playlist
+
+Esempio interattivo:
+```bash
+$ ./playlist-manager ai suggest 123abc
+
+🎵 Suggerimenti per 'Rock Classics':
+1. Led Zeppelin - Stairway to Heaven    [✅ Spotify]
+2. Pink Floyd - Comfortably Numb        [✅ Spotify]
+...
+
+Seleziona brani da aggiungere:
+  Numeri: 1,2,3    Range: 1-5    Tutti: all    Fine: done
+> 1,3,5
+
+Nome nuova playlist: Miei preferiti rock
+
+✅ Playlist 'Miei preferiti rock' creata con 3 brani!
+```
+
+### Comandi Orphan Songs
+
+#### 9. **Likes senza Playlist**
+```bash
+./playlist-manager orphans [opzioni]
+```
+
+Trova i brani con like che non sono presenti in nessuna playlist.
+
+Opzioni:
+- `--create` - Crea la playlist con i brani orfani
+- `--dry-run` - Mostra i brani senza creare nulla (default)
+- `--json` - Output JSON per automazione
+- `--exclude <playlist_id>` - Escludi una playlist (ripetibile)
+
+Esempi:
+```bash
+# Dry run (mostra brani orfani)
+./playlist-manager orphans
+
+# Crea playlist
+./playlist-manager orphans --create
+
+# Con esclusioni
+./playlist-manager orphans --exclude abc123 --exclude def456
+
+# Output JSON
+./playlist-manager orphans --json
 ```
 
 ### Comandi Playlist Collegate

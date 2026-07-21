@@ -11,6 +11,8 @@ import (
 
 	"github.com/savioxavier/termlink"
 	spotifyapi "github.com/zmb3/spotify/v2"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 
 	log "playlist-manager/pkg/logger"
 )
@@ -204,6 +206,56 @@ func loadLinkedPlaylist(filename string) (LinkedPlaylist, error) {
 	}
 
 	return playlist, nil
+}
+
+// LoadLinkedPlaylists loads all linked playlists from the data/playlists directory
+func LoadLinkedPlaylists() ([]LinkedPlaylist, error) {
+	files, err := os.ReadDir(playlistsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []LinkedPlaylist{}, nil
+		}
+		return nil, fmt.Errorf("failed to read playlists directory: %w", err)
+	}
+
+	var playlists []LinkedPlaylist
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
+		playlist, err := loadLinkedPlaylist(file.Name())
+		if err != nil {
+			log.Warn("failed_to_load_linked_playlist", map[string]interface{}{
+				"filename": file.Name(),
+				"error":    err.Error(),
+			})
+			continue
+		}
+		playlists = append(playlists, playlist)
+	}
+
+	return playlists, nil
+}
+
+// FindLinkedPlaylistByID finds a linked playlist by its ID
+func FindLinkedPlaylistByID(id string) (*LinkedPlaylist, error) {
+	playlists, err := LoadLinkedPlaylists()
+	if err != nil {
+		return nil, err
+	}
+
+	for _, p := range playlists {
+		if p.ID == id {
+			return &p, nil
+		}
+	}
+
+	return nil, fmt.Errorf("linked playlist with ID '%s' not found", id)
+}
+
+// SyncLinkedPlaylist synchronizes a linked playlist (add + remove)
+func SyncLinkedPlaylist(playlist LinkedPlaylist, addSongs, removeSongs bool) error {
+	return processLinkedPlaylist(playlist, addSongs, removeSongs)
 }
 
 func displayLinkedPlaylist(playlist LinkedPlaylist, index int, filename string) {
@@ -744,10 +796,11 @@ func removeTracksFromDestination(destination Playlist, tracks []spotifyapi.ID) e
 }
 
 func displayTrackOperation(operation, preposition, playlistName string, count int) {
+	titleCaser := cases.Title(language.Italian)
 	if count == 1 {
-		fmt.Printf("│ ⏳ %s di 1 canzone %s %s...\n", strings.Title(operation), preposition, playlistName)
+		fmt.Printf("│ ⏳ %s di 1 canzone %s %s...\n", titleCaser.String(operation), preposition, playlistName)
 	} else {
-		fmt.Printf("│ ⏳ %s di %d canzoni %s %s...\n", strings.Title(operation), count, preposition, playlistName)
+		fmt.Printf("│ ⏳ %s di %d canzoni %s %s...\n", titleCaser.String(operation), count, preposition, playlistName)
 	}
 }
 

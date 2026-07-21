@@ -19,7 +19,7 @@ func HandleBackupPlaylist(playlistID, commandName string) error {
 		return fmt.Errorf("recupero ID utente fallito: %w", err)
 	}
 
-	playlist, err := findPlaylistByID(playlistID)
+	playlist, err := spotify.FindPlaylistByIDFromAPI(playlistID)
 	if err != nil {
 		return err
 	}
@@ -48,21 +48,6 @@ func HandleBackupPlaylist(playlistID, commandName string) error {
 	return nil
 }
 
-func findPlaylistByID(playlistID string) (*api.SimplePlaylist, error) {
-	playlists, err := spotify.GetPlaylists()
-	if err != nil {
-		return nil, fmt.Errorf("recupero playlist fallito: %w", err)
-	}
-
-	for index := range playlists {
-		if string(playlists[index].ID) == playlistID {
-			return &playlists[index], nil
-		}
-	}
-
-	return nil, fmt.Errorf("playlist con ID '%s' non trovata", playlistID)
-}
-
 func HandleBackupAllPlaylists() error {
 	if !spotify.IsAuthenticated() {
 		return fmt.Errorf("non sei autenticato a Spotify")
@@ -78,7 +63,7 @@ func HandleBackupAllPlaylists() error {
 		return fmt.Errorf("recupero playlist fallito: %w", err)
 	}
 
-	personalPlaylists := filterPersonalPlaylists(playlists, userID)
+	personalPlaylists := spotify.FilterPersonalPlaylists(playlists, userID)
 	if len(personalPlaylists) == 0 {
 		fmt.Println("Nessuna playlist personale trovata")
 		return nil
@@ -99,16 +84,6 @@ func HandleBackupAllPlaylists() error {
 	)
 
 	return nil
-}
-
-func filterPersonalPlaylists(playlists []api.SimplePlaylist, userID string) []api.SimplePlaylist {
-	personal := make([]api.SimplePlaylist, 0, len(playlists))
-	for _, playlist := range playlists {
-		if playlist.Owner.ID == userID {
-			personal = append(personal, playlist)
-		}
-	}
-	return personal
 }
 
 func backupPlaylists(playlists []api.SimplePlaylist, userID string) int {

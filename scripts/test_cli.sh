@@ -102,7 +102,7 @@ fi
 
 # Test 7: Verifica handler functions
 echo -e "${YELLOW}Test 7: Verifica funzioni handler${NC}"
-FUNCTIONS=("HandleListPlaylists" "HandlePlaylistTracks" "HandleBackupPlaylist" "HandleBackupAllPlaylists" "HandleRestorePlaylist")
+FUNCTIONS=("HandleListPlaylists" "HandlePlaylistTracks" "HandleBackupPlaylist" "HandleBackupAllPlaylists" "HandleRestorePlaylist" "HandleAISuggest" "HandleOrphans")
 for func in "${FUNCTIONS[@]}"; do
     if grep -r "func $func" ./cmd/ > /dev/null; then
         echo -e "${GREEN}✅ $func implementata${NC}"
@@ -142,10 +142,50 @@ fi
 
 if [ -f "CHANGELOG_v0.5.0.md" ]; then
     LINES=$(wc -l < CHANGELOG_v0.5.0.md)
-    echo -e "${GREEN}✅ CHANGELOG_v0.5.0.md esiste ($LINES righe)${NC}\n"
+    echo -e "${GREEN}✅ CHANGELOG_v0.5.0.md esiste ($LINES righe)${NC}"
 else
-    echo -e "${YELLOW}⚠️  CHANGELOG_v0.5.0.md non trovato${NC}\n"
+    echo -e "${YELLOW}⚠️  CHANGELOG_v0.5.0.md non trovato${NC}"
 fi
+echo ""
+
+# Test 11: Verify new commands routing
+echo -e "${YELLOW}Test 11: Verifica routing nuovi comandi${NC}"
+
+# Test orphans command (should fail without auth but tests routing)
+if ./playlist-manager orphans 2>&1 | grep -q "autenticato\|orfani\|like"; then
+    echo -e "${GREEN}✅ Comando 'orphans' routing OK${NC}"
+else
+    echo -e "${RED}❌ Comando 'orphans' non funziona${NC}"
+fi
+
+# Test ai suggest command (should fail without auth but tests routing)
+if ./playlist-manager ai suggest 2>&1 | grep -q "autenticato\|playlist_id\|suggest"; then
+    echo -e "${GREEN}✅ Comando 'ai suggest' routing OK${NC}"
+else
+    echo -e "${RED}❌ Comando 'ai suggest' non funziona${NC}"
+fi
+echo ""
+
+# Test 12: Verify new packages exist
+echo -e "${YELLOW}Test 12: Verifica nuovi package${NC}"
+if [ -f "internal/lyrics/lyrics.go" ]; then
+    echo -e "${GREEN}✅ internal/lyrics/lyrics.go esiste${NC}"
+else
+    echo -e "${RED}❌ internal/lyrics/lyrics.go non trovato${NC}"
+fi
+
+if [ -f ".claude/skills/ai-config-guide/SKILL.md" ]; then
+    echo -e "${GREEN}✅ Skill ai-config-guide esiste${NC}"
+else
+    echo -e "${RED}❌ Skill ai-config-guide non trovata${NC}"
+fi
+
+if [ -f ".claude/skills/ai-sort-workflow/SKILL.md" ]; then
+    echo -e "${GREEN}✅ Skill ai-sort-workflow esiste${NC}"
+else
+    echo -e "${RED}❌ Skill ai-sort-workflow non trovata${NC}"
+fi
+echo ""
 
 # Summary
 echo -e "${GREEN}==============================${NC}"
